@@ -81,6 +81,7 @@ function success() {
       <div class="summary">
         <p>已恢复雪天镜林的玉琮第二战，「三面混沌」已恢复为进行中。</p>
         <p>${reward}</p><p class="help-text">意识尘埃余额沿用原存档。</p>
+        <p class="help-text">重打前请补齐缺少的记忆之花，并装备「炽刃」。</p>
       </div>
     </div>
     ${loadNote}

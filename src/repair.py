@@ -36,8 +36,10 @@ TAG_PREFIX = 'fjzl.三头魔偶.'
 REQUIRED_TAGS = (
     'xg.三头娃娃.挑战成功',
     'fjzl.风雪数据层.激活',
-    *(TAG_PREFIX + f'记忆之花{i}' for i in range(1, 4)),
+    TAG_PREFIX + 'p2',
+    TAG_PREFIX + '死亡',
 )
+FLOWER_TAGS = tuple(TAG_PREFIX + f'记忆之花{i}' for i in range(1, 4))
 REMATCH_TAGS = frozenset(TAG_PREFIX + suffix for suffix in (
     '激活', '出场', '死亡', 'p2', '击杀成就计数',
 ))
@@ -159,16 +161,30 @@ def restore_quest(document: LosslessJSON):
     branches = {branch['BranchID']: branch for branch in quest['QuestBranches']}
     require(len(branches) == len(quest['QuestBranches']), '「三面混沌」包含重复分支。')
     completed = quest['CompletedBranches']
-    for name in ('S1', 'S2', 'S3', 'S5', 'S6'):
-        require(name in completed and branches.get(name, {}).get('BranchType') == BRANCH_COMPLETED,
-                f'「三面混沌」分支 {name} 与已验证的两阶段失败流程不一致。')
-    require(branches.get('S7', {}).get('BranchType') == BRANCH_UNSTARTED,
+    require('S7' not in completed and branches.get('S7', {}).get('BranchType') == BRANCH_UNSTARTED,
             '「三面混沌」已有第三阶段分支记录。')
-    require(branches['S3'].get('TasksProgress') in ([0, 0, 0], [1, 1, 1]), '无法识别三朵记忆之花的记录。')
+    tags = document.value['EventPipeline']['GlobalTags']
+    flower_progress = [int(tag in tags) for tag in FLOWER_TAGS]
+    flowers_complete = all(flower_progress)
+    flowers = branches['S3']
+    # Quest failure can clear task counters. The collection tags record each flower.
+    flowers['TasksProgress'] = flower_progress
+    rewind_branches = {'S5', 'S6'}
+    if flowers_complete:
+        flowers['BranchType'] = BRANCH_COMPLETED
+        if 'S3' not in completed:
+            completed.append('S3')
+        branches['S5'].update(BranchType=BRANCH_ACTIVE, DirtyTime=flowers['DirtyTime'])
+    else:
+        rewind_branches.add('S3')
+        if any(flower_progress):
+            flowers['BranchType'] = BRANCH_ACTIVE
+        else:
+            flowers.update(BranchType=BRANCH_UNSTARTED, DirtyTime=UNSET_DATE)
+        branches['S5'].update(BranchType=BRANCH_UNSTARTED, DirtyTime=UNSET_DATE)
+
     quest['QuestCompletion'] = STARTED
-    quest['CompletedBranches'] = [name for name in completed if name not in ('S5', 'S6')]
-    branches['S3']['TasksProgress'] = [1, 1, 1]
-    branches['S5'].update(BranchType=BRANCH_ACTIVE, DirtyTime=branches['S3']['DirtyTime'])
+    quest['CompletedBranches'] = [name for name in completed if name not in rewind_branches]
     branches['S6'].update(BranchType=BRANCH_UNSTARTED, DirtyTime=UNSET_DATE)
     document.set_raw(('Narrative', 'NarrativeSavedQuests', index),
                      json.dumps(quest, ensure_ascii=True, allow_nan=False, separators=(',', ':')))
@@ -178,12 +194,11 @@ def restore_encounter(document: LosslessJSON):
     pipeline = document.value['EventPipeline']
     tags = pipeline['GlobalTags']
     require(isinstance(tags, list) and set(REQUIRED_TAGS).issubset(tags),
-            '缺少首次击杀、雪天镜林或三朵记忆之花的世界记录。')
-    require(REMATCH_TAGS.issubset(tags) and TAG_PREFIX + 'p3' not in tags,
-            '镜林第二战的世界记录与已验证的两阶段失败流程不一致。')
+            '缺少首次击杀、雪天镜林或镜林第二战的结束记录。')
+    require(TAG_PREFIX + 'p3' not in tags, '镜林第二战已有进入第三阶段的记录。')
     saved_spawners = document.value['AISystem']['SpawnerSaveData']
     require(all(FOREST + spawner in saved_spawners for spawner in SPAWNERS)
-            and all(node in pipeline['ExecuteNodeGuid'] for node in REMATCH_NODES),
+            and isinstance(pipeline['ExecuteNodeGuid'], dict),
             '镜林的刷怪器或战斗事件与当前工具支持的游戏版本不一致。')
     document.set(('EventPipeline', 'GlobalTags'), [tag for tag in tags if tag not in REMATCH_TAGS])
 
